@@ -3762,8 +3762,24 @@ def sharepoint_links_background(job_id: str, csv_path: str, folder_url: str):
             parsed_url = urlparse(folder_url)
             sharepoint_site = parsed_url.netloc
 
+            # Browser address-bar URL of a library view, e.g.
+            # .../Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2FSite%2FShared%20Documents%2FA%2FB
+            # The real folder is in the "id" query parameter, not in the path.
+            from urllib.parse import parse_qs
+            id_param = parse_qs(parsed_url.query).get('id', [None])[0]
+            if id_param and id_param.startswith('/sites/'):
+                id_segments = id_param.strip('/').split('/')  # ['sites', Site, 'Shared Documents', ...]
+                if len(id_segments) < 2:
+                    raise Exception("Folder id in URL must contain /sites/<site-name>/")
+                site_name = id_segments[1]
+                site_path = f"/sites/{site_name}"
+                rest = id_segments[2:]
+                if rest and rest[0] in ["Shared Documents", "Documents"]:
+                    rest = rest[1:]
+                folder_path = "/" + "/".join(rest) if rest else ""
+
             # Check if it's a long format URL (/:f:/r/) or short format (/:f:/s/)
-            if '/:f:/r/' in folder_url:
+            elif '/:f:/r/' in folder_url:
                 # Long format - parse directly
                 url_parts = folder_url.split('/:f:/r/')
                 base_url = url_parts[0]
@@ -3935,7 +3951,10 @@ def sharepoint_links_background(job_id: str, csv_path: str, folder_url: str):
             job.progress = 50
 
             # List folder contents
-            folder_url_endpoint = f"https://graph.microsoft.com/v1.0/sites/{site_id}/drive/root:{folder_path}:/children"
+            # Encode the path: folder names like "PAG-AHS-11-24-2026 #70" contain "#", which
+            # would otherwise be read as a URL fragment and cut the path short (404).
+            from urllib.parse import quote
+            folder_url_endpoint = f"https://graph.microsoft.com/v1.0/sites/{site_id}/drive/root:{quote(folder_path, safe='/')}:/children"
 
             try:
                 response = requests.get(folder_url_endpoint, headers=headers)
